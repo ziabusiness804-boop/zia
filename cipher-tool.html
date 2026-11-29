@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Detectives – Cipher Tool</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--mu:#5c6670;--bd:#d5dae0;--ac:#1f6feb;--ok:#1a7f37;--er:#cf222e;--b1:#8a94a0;--b2:#1f6feb}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1317;--card:#171c22;--tx:#e6e9ed;--mu:#9aa5b1;--bd:#2c343d;--ac:#58a6ff;--ok:#3fb950;--er:#f85149;--b1:#6e7b88;--b2:#58a6ff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:16px}
+h1{font-size:1.4rem;margin:.2em 0}h2{font-size:1rem;margin:0 0 8px}
+section{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;margin:12px 0}
+label{display:block;font-size:.85rem;color:var(--mu);margin:6px 0 2px}
+input,select,textarea,button{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:6px 8px}
+textarea{width:100%;min-height:110px;font-family:ui-monospace,monospace;font-size:.85rem}
+input[type=text],input[type=password],input[type=number],select{width:100%}
+button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+#msg{margin-top:10px;padding:8px 10px;border-radius:6px;display:none;font-size:.9rem}
+#msg.er{display:block;border:1px solid var(--er);color:var(--er)}#msg.ok{display:block;border:1px solid var(--ok);color:var(--ok)}
+.wrap{overflow-x:auto;max-height:340px;overflow-y:auto;border:1px solid var(--bd);border-radius:6px}
+table{border-collapse:collapse;width:100%;font-size:.8rem}th,td{border-bottom:1px solid var(--bd);padding:4px 6px;text-align:left;vertical-align:top;max-width:280px;word-break:break-word;white-space:pre-wrap}
+th{position:sticky;top:0;background:var(--card)}
+.s-OK{color:var(--ok)}.s-ERROR{color:var(--er)}.s-SKIPPED{color:var(--mu)}
+.hide{display:none}small{color:var(--mu)}
+</style>
+</head>
+<body>
+<main>
+<h1>Cipher Tool</h1>
+<small>Vigenère · AES-256-GCM · Caesar. Everything runs in your browser; nothing is uploaded and no keys are stored.</small>
+
+<section>
+<h2>1. Input</h2>
+<div class="row">
+<div><label>Upload CSV or TXT</label><input type="file" id="file" accept=".csv,.txt,text/csv,text/plain"></div>
+<div id="colBox" class="hide"><label>Message column</label><select id="col"></select></div>
+</div>
+<label>…or type / paste text</label>
+<textarea id="typed" placeholder="Type or paste a message here"></textarea>
+<div id="rowsBox" class="hide">
+<label>Rows to process <small>(<a href="#" id="all">all shown</a> · <a href="#" id="none">none shown</a>)</small></label>
+<input type="text" id="search" placeholder="Search rows (any column)…" autocomplete="off">
+<small id="cnt"></small>
+<div class="wrap"><table id="rows"></table></div>
+</div>
+</section>
+
+<section>
+<h2>2. Cipher and settings</h2>
+<div class="row">
+<div><label>Format</label><select id="fmt"><option value="">Custom</option><option value="DD1">DD1</option><option value="DD2">DD2</option></select></div>
+<div><label>Cipher</label><select id="cipher"><option value="vig">Vigenère</option><option value="aes">AES-256-GCM</option><option value="cae">Caesar</option></select></div>
+<div><label>Action</label><select id="action"><option value="enc">Encrypt</option><option value="dec">Decrypt</option></select></div>
+<div id="kBox"><label id="kLbl">Key (letters only)</label><input type="password" id="key" autocomplete="off"></div>
+</div>
+<div class="bar"><button class="p" id="run">Run</button><button id="clear">Clear</button></div>
+<div id="msg" role="alert"></div>
+</section>
+
+<section>
+<h2>3. Results</h2>
+<div id="textOut" class="row">
+<div><label>Original</label><textarea id="orig" readonly></textarea></div>
+<div><label>Result</label><textarea id="res" readonly></textarea></div>
+</div>
+<div id="csvOut" class="hide"><div class="wrap"><table id="resTbl"></table></div></div>
+<div class="bar"><button id="copy">Copy result</button><button id="dlTxt">Download TXT</button><button id="dlCsv">Download CSV</button></div>
+</section>
+
+<section>
+<h2>4. Letter frequency: before vs after Vigenère encryption</h2>
+<small id="chartNote">Run a Vigenère encryption to see the chart.</small>
+<svg id="chart" viewBox="0 0 760 280" width="100%" role="img" aria-label="Bar chart of A to Z letter percentages before and after Vigenère encryption"></svg>
+</section>
+<section id="ref">
+<h2>5. Reference: DD1 and DD2</h2>
+<table>
+<tr><th>Format</th><th>Level</th><th>Cipher</th><th>Key / settings</th><th>Text looks like</th></tr>
+<tr><td>DD1</td><td>Basic</td><td>Vigenère</td><td>Keyword (letters only)</td><td>Starts with <code>DD1:</code>, then Vigenère text</td></tr>
+<tr><td>DD2</td><td>Strong</td><td>AES-256-GCM</td><td>64 hex characters</td><td>Starts with <code>DD2:</code>, then <code>IV.tag.data</code> in hex, separated by dots</td></tr>
+</table>
+<small>Choosing DD1 or DD2 above selects the matching cipher. Keys are never stored in this file; enter them each time.</small>
+</section>
+</main>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+// ---- DD1 / DD2 hook: add format handlers here (formats and answers are NOT hardcoded) ----
+// const FORMATS = { DD1:{...}, DD2:{...} };
+
+let hdr=null, data=null, mode='text', results=[], lastVig=null;
+
+/* ---------- ciphers ---------- */
+const A=65;
+function vigenere(t,key,dec){
+  const k=key.toUpperCase().replace(/[^A-Z]/g,'');
+  if(!k) throw new Error('Invalid key: Vigenère needs a key with at least one letter (A–Z).');
+  let j=0;
+  return t.replace(/[A-Za-z]/g,c=>{
+    const b=c<'a'?65:97, s=k.charCodeAt(j++%k.length)-A;
+    return String.fromCharCode((c.charCodeAt(0)-b+(dec?26-s:s))%26+b);
+  });
+}
+function caesar(t,key,dec){
+  if(!/^-?\d+$/.test(key.trim())) throw new Error('Invalid key: Caesar needs a whole-number shift (e.g. 3).');
+  let s=((parseInt(key,10)%26)+26)%26; if(dec) s=(26-s)%26;
+  return t.replace(/[A-Za-z]/g,c=>{const b=c<'a'?65:97;return String.fromCharCode((c.charCodeAt(0)-b+s)%26+b)});
+}
+const b64e=u=>btoa(String.fromCharCode(...u));
+const b64d=s=>{ if(!/^[A-Za-z0-9+/]+=*$/.test(s.trim())) throw new Error('Invalid format: AES input must be Base64 (IV + ciphertext + tag).');
+  return Uint8Array.from(atob(s.trim()),c=>c.charCodeAt(0)); };
+async function aesKey(hex){
+  hex=hex.trim();
+  if(!/^[0-9a-fA-F]{64}$/.test(hex)) throw new Error('Invalid key: AES-256 needs exactly 64 hexadecimal characters (32 bytes).');
+  const raw=Uint8Array.from(hex.match(/../g).map(h=>parseInt(h,16)));
+  return crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt']);
+}
+async function aes(t,key,dec){
+  const k=await aesKey(key), enc=new TextEncoder();
+  if(!dec){
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},k,enc.encode(t)));
+    const out=new Uint8Array(12+ct.length); out.set(iv); out.set(ct,12); return b64e(out);
+  }
+  const buf=b64d(t);
+  if(buf.length<12+16) throw new Error('Invalid format: data is too short to contain an IV and authentication tag.');
+  try{
+    return new TextDecoder('utf-8',{fatal:true}).decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:buf.slice(0,12)},k,buf.slice(12)));
+  }catch(e){
+    throw new Error('AES authentication failed: wrong key or the data was altered/corrupted.');
+  }
+}
+const hex=u=>[...u].map(b=>b.toString(16).padStart(2,'0')).join('');
+const unhex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
+function dd1(t,k,dec){
+  if(!dec) return 'DD1:'+vigenere(t,k,false);
+  const m=/^\s*["']?DD1\s*:\s*([\s\S]*)$/i.exec(t);
+  if(!m){
+    const o=/^\s*["']?(DD\d)/i.exec(t);
+    if(o) throw new Error('This is a '+o[1].toUpperCase()+' record, not DD1, so it is not decrypted here.');
+    throw new Error('Invalid DD1 record: it must start with "DD1:". This one starts with: "'+t.trim().slice(0,25)+'"');
+  }
+  return vigenere(m[1].replace(/["']\s*$/,''),k,true);
+}
+async function dd2(t,key,dec){
+  const k=await aesKey(key);
+  if(!dec){
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(t)));
+    const n=ct.length-16;
+    return 'DD2:'+hex(iv)+'.'+hex(ct.slice(n))+'.'+hex(ct.slice(0,n));
+  }
+  const m=/^DD2:\s*([^.\s]*)\.([^.\s]*)\.([^.\s]*)$/.exec(t.trim());
+  if(!m) throw new Error('Invalid DD2 record: expected "DD2:IV.TAG.DATA" (check the header and the dots).');
+  for(const [n,s] of [['IV',m[1]],['tag',m[2]],['data',m[3]]])
+    if(!/^([0-9a-fA-F]{2})*$/.test(s)) throw new Error('Invalid DD2 record: the '+n+' contains non-hex characters or an odd length.');
+  const iv=unhex(m[1]),tag=unhex(m[2]),data=unhex(m[3]);
+  if(iv.length!==12) throw new Error('Invalid DD2 record: the IV must be 12 bytes (24 hex characters).');
+  if(tag.length!==16) throw new Error('Invalid DD2 record: the tag must be 16 bytes (32 hex characters).');
+  const buf=new Uint8Array(data.length+16);buf.set(data);buf.set(tag,data.length);
+  try{
+    return new TextDecoder('utf-8',{fatal:true}).decode(await crypto.subtle.decrypt({name:'AES-GCM',iv},k,buf));
+  }catch(e){throw new Error('AES authentication failed: wrong key or the data was altered/corrupted.')}
+}
+async function checkKey(){
+  const c=$('cipher').value,k=$('key').value;
+  if(c==='aes') await aesKey(k); else if(c==='vig') vigenere('x',k,false); else caesar('x',k,false);
+}
+async function apply(t){
+  const f=$('fmt').value, c=$('cipher').value, d=$('action').value==='dec', k=$('key').value;
+  if(f==='DD1') return dd1(t,k,d);
+  if(f==='DD2') return dd2(t,k,d);
+  if(c==='vig') return vigenere(t,k,d);
+  if(c==='cae') return caesar(t,k,d);
+  return aes(t,k,d);
+}
+
+/* ---------- CSV ---------- */
+function parseCSV(s){
+  const rows=[];let r=[],f='',q=false;
+  s=s.replace(/^\uFEFF/,'');
+  for(let i=0;i<s.length;i++){
+    const c=s[i];
+    if(q){ if(c==='"'){ if(s[i+1]==='"'){f+='"';i++} else q=false } else f+=c; }
+    else if(c==='"') q=true;
+    else if(c===','){r.push(f);f=''}
+    else if(c==='\n'||c==='\r'){ if(c==='\r'&&s[i+1]==='\n')i++; r.push(f);f='';rows.push(r);r=[] }
+    else f+=c;
+  }
+  if(f!==''||r.length){r.push(f);rows.push(r)}
+  return rows.filter(x=>x.length>1||x[0]!=='');
+}
+const esc=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+const h=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+/* ---------- UI ---------- */
+function note(t,type){const m=$('msg');m.className=type||'';m.textContent=t||'';}
+function setKeyUI(){
+  const c=$('cipher').value;
+  $('kLbl').textContent=c==='vig'?'Key (letters only)':c==='cae'?'Shift (whole number)':'Key (64 hex characters)';
+  $('key').type=c==='cae'?'text':'password';
+}
+const FORMATS={DD1:'vig',DD2:'aes'}; // cipher per level; change here if the data shows otherwise
+$('fmt').onchange=()=>{const f=FORMATS[$('fmt').value];if(f){$('cipher').value=f;setKeyUI()}};
+$('cipher').onchange=()=>{$('fmt').value='';setKeyUI()};setKeyUI();
+
+$('file').onchange=async e=>{
+  const f=e.target.files[0]; if(!f)return;
+  note();
+  const ext=f.name.split('.').pop().toLowerCase();
+  if(!['csv','txt'].includes(ext)){note('Invalid format: please upload a .csv or .txt file.','er');e.target.value='';return}
+  const text=await f.text();
+  if(ext==='txt'){mode='text';data=null;$('typed').value=text;$('colBox').classList.add('hide');$('rowsBox').classList.add('hide');return}
+  const all=parseCSV(text);
+  if(all.length<2){note('Invalid format: the CSV needs a header row and at least one data row.','er');return}
+  hdr=all[0];data=all.slice(1).map(r=>{while(r.length<hdr.length)r.push('');return r});
+  mode='csv';
+  $('col').innerHTML=hdr.map((x,i)=>`<option value="${i}">${h(x)}</option>`).join('');
+  let guess=hdr.findIndex((x,i)=>data.slice(0,50).some(r=>/^\s*DD[12]:/i.test(r[i])));
+  if(guess<0) guess=hdr.findIndex(x=>/message|text|content|body/i.test(x)&&!/id$/i.test(x.trim()));
+  if(guess>=0)$('col').value=guess;
+  $('colBox').classList.remove('hide');$('rowsBox').classList.remove('hide');
+  drawRows();note(`Loaded ${data.length} rows. Choose the message column and rows.`,'ok');
+};
+$('col').onchange=drawRows;
+function drawRows(){
+  const ci=+$('col').value;
+  $('rows').innerHTML='<tr><th></th><th>#</th>'+hdr.map((x,i)=>`<th>${h(x)}${i===ci?' ★':''}</th>`).join('')+'</tr>'+
+    data.map((r,i)=>`<tr data-t="${h(r.join(' ').toLowerCase())}"><td><input type="checkbox" class="rc" data-i="${i}" checked></td><td>${i+1}</td>${r.map(v=>`<td>${h(v.slice(0,120))}</td>`).join('')}</tr>`).join('');
+  applySearch();
+}
+function vis(){return [...document.querySelectorAll('#rows tr[data-t]')].filter(r=>!r.hidden)}
+function applySearch(){
+  const q=$('search').value.trim().toLowerCase();
+  document.querySelectorAll('#rows tr[data-t]').forEach(r=>r.hidden=q&&!r.dataset.t.includes(q));
+  const n=vis().length,c=document.querySelectorAll('.rc:checked').length;
+  $('cnt').textContent=`Showing ${n} of ${data?data.length:0} rows; ${c} selected in total (hidden rows stay as ticked).`;
+}
+$('search').oninput=applySearch;
+$('all').onclick=e=>{e.preventDefault();vis().forEach(r=>r.querySelector('.rc').checked=true);applySearch()};
+$('none').onclick=e=>{e.preventDefault();vis().forEach(r=>r.querySelector('.rc').checked=false);applySearch()};
+$('rows').onchange=applySearch;
+$('run').onclick=async()=>{
+  note();results=[];lastVig=null;
+  const d=$('action').value==='dec';
+  try{
+    if(mode==='csv'&&data){
+      const ci=+$('col').value, sel=[...document.querySelectorAll('.rc')].filter(c=>c.checked).map(c=>+c.dataset.i);
+      if(!sel.length) throw new Error('No rows selected.');
+      await checkKey(); // validate key once
+      const out=[];let ok=0,bad=0,sk=0;
+      for(let i=0;i<data.length;i++){
+        const o=data[i][ci];
+        if(!sel.includes(i)){out.push({o,r:'',s:'SKIPPED'});continue}
+        try{out.push({o,r:await apply(o),s:'OK'});ok++}catch(e){if(/^This is a DD\d record/.test(e.message)){out.push({o,r:'',s:'SKIPPED: '+e.message+' (needs Senior Analyst clearance if DD2)'});sk++}else{out.push({o,r:'',s:'ERROR: '+e.message});bad++}}
+      }
+      results=out;showCSV();
+      if(!d&&$('cipher').value==='vig') chart(sel.map(i=>out[i].o).join(' '),sel.map(i=>out[i].r).join(' '));
+      note(`Done: ${ok} decrypted/processed, ${bad} errors, ${sk} other-level records skipped, ${data.length-sel.length} not selected.`,bad?'er':'ok');
+    }else{
+      const t=$('typed').value;
+      if(!t.trim()) throw new Error('Nothing to process: type, paste, or upload a message.');
+      const r=await apply(t);
+      results=[{o:t,r,s:'OK'}];showText();
+      if(!d&&$('cipher').value==='vig') chart(t,r);
+      note('Done.','ok');
+    }
+  }catch(e){note(e.message,'er')}
+};
+function showText(){$('textOut').classList.remove('hide');$('csvOut').classList.add('hide');$('orig').value=results[0].o;$('res').value=results[0].r}
+function showCSV(){
+  $('textOut').classList.add('hide');$('csvOut').classList.remove('hide');
+  const ci=+$('col').value;
+  $('resTbl').innerHTML='<tr><th>#</th>'+hdr.map((x,i)=>`<th>${h(x)}${i===ci?' (original ★)':''}</th>`).join('')+'<th>Result</th><th>Status</th></tr>'+
+    results.map((r,i)=>`<tr><td>${i+1}</td>${data[i].map(v=>`<td>${h(v)}</td>`).join('')}<td>${h(r.r)}</td><td class="s-${r.s.split(':')[0]}">${h(r.s)}</td></tr>`).join('');
+}
+$('clear').onclick=()=>{
+  results=[];data=null;hdr=null;mode='text';lastVig=null;
+  ['typed','key','orig','res','search'].forEach(i=>$(i).value='');$('file').value='';
+  ['colBox','rowsBox','csvOut'].forEach(i=>$(i).classList.add('hide'));$('textOut').classList.remove('hide');
+  $('chart').innerHTML='';$('chartNote').textContent='Run a Vigenère encryption to see the chart.';note();
+};
+$('copy').onclick=async()=>{
+  if(!results.length)return note('Nothing to copy yet.','er');
+  const t=mode==='csv'?results.filter(r=>r.s==='OK').map(r=>r.r).join('\n'):results[0].r;
+  try{await navigator.clipboard.writeText(t);note('Copied to clipboard.','ok')}catch{$('res').select();note('Copy blocked by the browser; select and copy manually.','er')}
+};
+function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+$('dlTxt').onclick=()=>{
+  if(!results.length)return note('Nothing to download yet.','er');
+  dl('result.txt',mode==='csv'?results.filter(r=>r.s==='OK').map(r=>r.r).join('\n'):results[0].r,'text/plain');
+};
+$('dlCsv').onclick=()=>{
+  if(!results.length)return note('Nothing to download yet.','er');
+  const ci=mode==='csv'?+$('col').value:0;
+  const c=$('cipher').value, a=$('action').value;
+  let lines;
+  if(mode==='csv'){
+    lines=[[...hdr,'Cipher','Action','Result','Status'].map(esc).join(',')];
+    data.forEach((r,i)=>lines.push([...r,c,a,results[i].r,results[i].s].map(esc).join(',')));
+  }else{
+    lines=[['Original','Cipher','Action','Result','Status'].map(esc).join(','),[results[0].o,c,a,results[0].r,results[0].s].map(esc).join(',')];
+  }
+  dl('processed.csv',lines.join('\r\n'),'text/csv');
+};
+
+/* ---------- chart ---------- */
+function freq(t){
+  const n=new Array(26).fill(0);let tot=0;
+  for(const ch of t.toUpperCase()){const k=ch.charCodeAt(0)-65;if(k>=0&&k<26){n[k]++;tot++}}
+  return n.map(x=>tot?x/tot*100:0);
+}
+function chart(a,b){
+  const fa=freq(a),fb=freq(b),max=Math.max(5,Math.ceil(Math.max(...fa,...fb)/2)*2);
+  const L=40,T=24,W=700,H=210,g=W/26,bw=g*0.38;
+  const col=getComputedStyle(document.documentElement);
+  let s=`<g font-size="10" fill="${col.getPropertyValue('--mu')}">`;
+  for(let v=0;v<=max;v+=max/4){const y=T+H-v/max*H;s+=`<line x1="${L}" x2="${L+W}" y1="${y}" y2="${y}" stroke="${col.getPropertyValue('--bd')}"/><text x="${L-6}" y="${y+3}" text-anchor="end">${v.toFixed(0)}%</text>`}
+  for(let i=0;i<26;i++){
+    const x=L+i*g+g*0.1, ha=fa[i]/max*H, hb=fb[i]/max*H;
+    s+=`<rect x="${x}" y="${T+H-ha}" width="${bw}" height="${ha}" fill="${col.getPropertyValue('--b1')}"><title>${String.fromCharCode(65+i)} original: ${fa[i].toFixed(2)}%</title></rect>`;
+    s+=`<rect x="${x+bw}" y="${T+H-hb}" width="${bw}" height="${hb}" fill="${col.getPropertyValue('--b2')}"><title>${String.fromCharCode(65+i)} encrypted: ${fb[i].toFixed(2)}%</title></rect>`;
+    s+=`<text x="${x+bw}" y="${T+H+14}" text-anchor="middle">${String.fromCharCode(65+i)}</text>`;
+  }
+  s+=`<rect x="${L}" y="4" width="10" height="10" fill="${col.getPropertyValue('--b1')}"/><text x="${L+14}" y="13">Original</text><rect x="${L+80}" y="4" width="10" height="10" fill="${col.getPropertyValue('--b2')}"/><text x="${L+94}" y="13">Vigenère encrypted</text></g>`;
+  $('chart').innerHTML=s;
+  $('chartNote').textContent='Share of each letter among all A–Z letters (case-insensitive, non-letters ignored). Hover a bar for exact values.';
+}
+</script>
+</body>
+</html>
