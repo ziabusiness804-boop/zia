@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Data Detectives Analysis Tool</title>
+<style>
+:root{--bg:#eef1f4;--fg:#1a2430;--card:#fff;--mut:#5d6b7a;--ac:#0f766e;--bd:#cdd5dd;--bad:#b42318;--hl:#e6f4f1}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1519;--fg:#e4eaef;--card:#171f26;--mut:#93a1ae;--ac:#4fd1c0;--bd:#2b3640;--bad:#ff8a7a;--hl:#16302d}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1180px;padding:16px;font:14px/1.5 Georgia,'Times New Roman',serif;background:var(--bg);color:var(--fg)}
+h1{font-size:22px;margin:4px 0 12px}h2{font-size:16px;margin:0 0 8px}
+section{background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:12px 14px;margin-bottom:12px}
+input,select,button{font:inherit;padding:4px 8px;border:1px solid var(--bd);border-radius:4px;background:var(--bg);color:var(--fg)}
+button{cursor:pointer;background:var(--ac);color:var(--card);border-color:var(--ac)}button:disabled{opacity:.4;cursor:default}
+button.alt{background:transparent;color:var(--ac)}
+.mut{color:var(--mut)}.wrap{overflow-x:auto;max-height:340px;overflow-y:auto;margin-top:8px}
+table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--bd);padding:3px 8px;text-align:left;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+th{position:sticky;top:0;background:var(--card);cursor:pointer}tbody tr:hover{background:var(--hl);cursor:pointer}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0}
+.fld{display:grid;grid-template-columns:160px 1fr;gap:6px;margin:3px 0}.fld input{width:100%}
+canvas{max-width:100%}.bad{color:var(--bad)}
+</style></head><body>
+<h1>Data Detectives Analysis Tool</h1>
+
+<section><h2>Load a CSV</h2>
+<div class="row"><input type="file" id="f" accept=".csv,text/csv"><button class="alt" id="reset">Reset to original</button></div>
+<div id="sum" class="mut">No file loaded.</div><div class="wrap" id="types"></div></section>
+
+<section><h2>Browse records</h2>
+<div class="row"><input id="q" placeholder="Search all columns"><select id="fc"></select><input id="fv" placeholder="column contains…"><span id="cnt" class="mut"></span></div>
+<div class="wrap"><table id="t"></table></div><div id="det"></div></section>
+
+<section><h2>Check and clean</h2>
+<div class="row">ID column <select id="idc"></select><button id="scan">Scan for problems</button></div><div id="find"></div>
+<div class="row"><label><input type="checkbox" id="r1"> Trim extra spaces</label>
+<label><input type="checkbox" id="r2"> Blank out placeholders (NA, null, -, ?)</label>
+<label><input type="checkbox" id="r3"> Blank out invalid numbers</label>
+<label><input type="checkbox" id="r4"> Remove exact duplicate rows (keep first)</label></div>
+<div class="row"><button id="prev">Preview changes</button><button id="apply" disabled>Apply previewed changes</button></div><div id="pv"></div></section>
+
+<section><h2>Statistics</h2><div class="row">Numeric column <select id="nc"></select></div><div id="st"></div></section>
+
+<section><h2>Charts and outliers (1.5 × IQR, inclusive quartiles)</h2>
+<canvas id="h" width="640" height="230"></canvas><canvas id="b" width="640" height="110"></canvas><div id="ol"></div></section>
+
+<section><h2>Export</h2><div class="row"><button id="e1">Download cleaned CSV</button><button id="e2">Download change log</button></div>
+<div id="ex" class="mut">The original data stays untouched in memory. Reset returns to it.</div></section>
+
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let cols=[],orig=[],rows=[],log=[],sc=null,sd=1,pend=null,types={};
+const miss=v=>/^\s*(|na|n\/a|null|none|nan|-|\?)\s*$/i.test(v);
+const isNum=v=>/^\s*[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?\s*$/i.test(v);
+const numT=c=>/integer|decimal/.test(types[c].t);
+const fmt=v=>typeof v=='number'?String(+v.toFixed(4)):v;
+const key=r=>JSON.stringify(cols.map(c=>r.d[c]));
+
+function parseCSV(t){const out=[];let r=[],f='',q=false;
+ for(let i=0;i<t.length;i++){const c=t[i];
+  if(q){if(c=='"'){if(t[i+1]=='"'){f+='"';i++}else q=false}else f+=c}
+  else if(c=='"')q=true;else if(c==','){r.push(f);f=''}
+  else if(c=='\n'||c=='\r'){if(c=='\r'&&t[i+1]=='\n')i++;r.push(f);f='';out.push(r);r=[]}
+  else f+=c}
+ if(f!==''||r.length){r.push(f);out.push(r)}
+ return out.filter(x=>x.length>1||x[0]!=='')}
+
+function infer(){types={};cols.forEach(c=>{
+ const v=rows.map(r=>r.d[c]).filter(x=>!miss(x)),n=v.length,k=v.filter(isNum).length;let t='text';
+ if(n&&k==n)t=v.every(x=>/^\s*[-+]?\d+\s*$/.test(x))?'integer':'decimal';
+ else if(n&&k/n>=.8)t='decimal';
+ else if(n&&v.every(x=>/^\d{4}-\d{1,2}-\d{1,2}|^\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}/.test(x.trim())))t='date';
+ else if(n&&v.every(x=>/^(true|false|yes|no)$/i.test(x.trim())))t='boolean';
+ types[c]={t,bad:/integer|decimal/.test(t)?n-k:0,miss:rows.length-n}})}
+
+$('f').onchange=async e=>{const fl=e.target.files[0];if(!fl)return;
+ const p=parseCSV((await fl.text()).replace(/^\uFEFF/,''));cols=p[0].map(s=>s.trim());
+ orig=p.slice(1).map((a,i)=>({n:i+1,d:Object.fromEntries(cols.map((c,j)=>[c,a[j]??'']))}));
+ reset(true)};
+$('reset').onclick=()=>reset(false);
+function reset(full){rows=structuredClone(orig);log=[];pend=null;sc=null;refresh(full)}
+
+function refresh(full){infer();
+ if(full){const o=cols.map(c=>`<option>${esc(c)}</option>`).join('');$('fc').innerHTML=o;$('idc').innerHTML='<option value="">(none)</option>'+o}
+ const nums=cols.filter(numT),cur=$('nc').value;
+ $('nc').innerHTML=nums.map(c=>`<option>${esc(c)}</option>`).join('');if(nums.includes(cur))$('nc').value=cur;
+ $('sum').textContent=`${rows.length} rows now (${orig.length} original), ${cols.length} columns, ${log.length} logged changes.`;
+ $('types').innerHTML='<table><tr><th>Column</th><th>Suggested type</th><th>Blank/placeholder</th><th>Invalid for type</th></tr>'+
+  cols.map(c=>`<tr><td>${esc(c)}</td><td>${types[c].t}</td><td>${types[c].miss}</td><td>${types[c].bad}</td></tr>`).join('')+'</table>';
+ $('find').innerHTML='';$('pv').innerHTML='';$('apply').disabled=true;$('det').innerHTML='';table();stats()}
+
+function view(){const q=$('q').value.toLowerCase(),fc=$('fc').value,fv=$('fv').value.toLowerCase();
+ let r=rows.filter(x=>(!q||cols.some(c=>x.d[c].toLowerCase().includes(q)))&&(!fv||x.d[fc].toLowerCase().includes(fv)));
+ if(sc){const num=numT(sc);r=[...r].sort((a,b)=>{let x=a.d[sc],y=b.d[sc];
+  if(num){x=+x;y=+y;if(isNaN(x))return 1;if(isNaN(y))return -1}return(x>y?1:x<y?-1:0)*sd})}
+ return r}
+function table(){const r=view();$('cnt').textContent=`${r.length} match(es); showing first ${Math.min(100,r.length)}. Click a row for the full record.`;
+ $('t').innerHTML='<thead><tr><th>#</th>'+cols.map(c=>`<th data-c="${esc(c)}">${esc(c)}${sc==c?(sd>0?' ▲':' ▼'):''}</th>`).join('')+'</tr></thead><tbody>'+
+  r.slice(0,100).map(x=>`<tr data-n="${x.n}"><td>${x.n}</td>`+cols.map(c=>`<td>${esc(x.d[c])}</td>`).join('')+'</tr>').join('')+'</tbody>';
+ $('t').querySelectorAll('th[data-c]').forEach(h=>h.onclick=()=>{const c=h.dataset.c;sd=sc==c?-sd:1;sc=c;table()});
+ $('t').querySelectorAll('tr[data-n]').forEach(h=>h.onclick=()=>show(+h.dataset.n))}
+['q','fc','fv'].forEach(i=>$(i).oninput=table);
+
+function show(n){const r=rows.find(x=>x.n==n);if(!r)return;
+ $('det').innerHTML=`<h2>Record ${n}</h2>`+cols.map((c,i)=>`<div class="fld"><label>${esc(c)}</label><input data-i="${i}" value="${esc(r.d[c])}"></div>`).join('')+
+ `<div class="row"><input id="why" placeholder="Reason for change (required)" size="36"><button id="sv">Save edits</button><button class="alt" id="rm">Remove this row</button></div>`;
+ $('sv').onclick=()=>{const w=$('why').value.trim();if(!w){$('why').focus();return}
+  document.querySelectorAll('#det input[data-i]').forEach(inp=>{const c=cols[inp.dataset.i];
+   if(inp.value!==r.d[c]){log.push({row:n,col:c,old:r.d[c],nw:inp.value,method:'manual edit',why:w});r.d[c]=inp.value}});refresh(false)};
+ $('rm').onclick=()=>{const w=$('why').value.trim();if(!w){$('why').focus();return}
+  log.push({row:n,col:'(row removed)',old:cols.map(c=>r.d[c]).join(' | '),nw:'',method:'manual removal',why:w});rows=rows.filter(x=>x.n!=n);refresh(false)}}
+
+const list=a=>a.length?'<ul>'+a.slice(0,50).map(x=>`<li>${esc(x)}</li>`).join('')+(a.length>50?`<li>…and ${a.length-50} more</li>`:'')+'</ul>':'';
+$('scan').onclick=()=>{const idc=$('idc').value;
+ const mc=cols.filter(c=>types[c].miss).map(c=>`${c}: ${types[c].miss}`);
+ let h=`<p><b>Blank or placeholder values:</b> ${esc(mc.join('; ')||'none')}</p>`;
+ const bad=[];cols.forEach(c=>{if(types[c].bad)rows.forEach(r=>{const v=r.d[c];if(!miss(v)&&!isNum(v))bad.push(`row ${r.n}, ${c}: "${v}"`)})});
+ h+=`<p><b>Invalid values in numeric columns:</b> ${bad.length}</p>`+list(bad);
+ const g={};rows.forEach(r=>(g[key(r)]=g[key(r)]||[]).push(r.n));
+ const dups=Object.values(g).filter(a=>a.length>1).map(a=>'rows '+a.join(', '));
+ h+=`<p><b>Exact duplicate rows:</b> ${dups.length} group(s)</p>`+list(dups);
+ if(idc){const ids={};rows.forEach(r=>{const v=r.d[idc];if(!miss(v))(ids[v]=ids[v]||[]).push(r)});
+  const conf=[];let same=0;
+  Object.entries(ids).forEach(([id,a])=>{if(a.length<2)return;
+   if(new Set(a.map(key)).size==1){same++;return}
+   const diff=cols.filter(c=>c!=idc&&new Set(a.map(r=>r.d[c])).size>1);
+   conf.push(`${idc} = ${id}: rows ${a.map(r=>r.n).join(', ')} differ in ${diff.join(', ')}`)});
+  h+=`<p><b>Repeated IDs:</b> ${same} group(s) of identical copies, ${conf.length} group(s) with conflicting details</p>`+list(conf)}
+ $('find').innerHTML=h};
+
+$('prev').onclick=()=>{const cl=structuredClone(rows),ch=[];
+ const add=(r,c,o,n,m,w)=>ch.push({row:r,col:c,old:o,nw:n,method:m,why:w});
+ if($('r1').checked)cl.forEach(r=>cols.forEach(c=>{const t=r.d[c].trim().replace(/\s+/g,' ');
+  if(t!==r.d[c]){add(r.n,c,r.d[c],t,'auto: trim spaces','Extra spaces can make equal values look different');r.d[c]=t}}));
+ if($('r2').checked)cl.forEach(r=>cols.forEach(c=>{const v=r.d[c];
+  if(v!==''&&miss(v)){add(r.n,c,v,'','auto: placeholder to blank','Placeholder means "no value"; stored as blank');r.d[c]=''}}));
+ if($('r3').checked)cl.forEach(r=>cols.forEach(c=>{
+  if(numT(c)&&r.d[c]!==''&&!isNum(r.d[c])){add(r.n,c,r.d[c],'','auto: invalid number to blank','Not numeric in a numeric column; true value unknown, so none guessed');r.d[c]=''}}));
+ if($('r4').checked){const seen=new Set();
+  for(let i=0;i<cl.length;i++){const k=key(cl[i]);
+   if(seen.has(k)){add(cl[i].n,'(row removed)',cols.map(c=>cl[i].d[c]).join(' | '),'','auto: remove exact duplicate','Identical to an earlier kept row');cl.splice(i--,1)}else seen.add(k)}}
+ pend={cl,ch};$('apply').disabled=!ch.length;
+ $('pv').innerHTML=`<p>${ch.length} change(s) previewed. Nothing is applied until you press Apply.</p>`+(ch.length?
+  '<div class="wrap"><table><tr><th>Row</th><th>Column</th><th>Original</th><th>New</th><th>Method</th></tr>'+
+  ch.slice(0,100).map(c=>`<tr><td>${c.row}</td><td>${esc(c.col)}</td><td>${esc(c.old)}</td><td>${esc(c.nw)}</td><td>${c.method}</td></tr>`).join('')+'</table></div>':'')};
+$('apply').onclick=()=>{if(!pend)return;rows=pend.cl;log.push(...pend.ch);pend=null;refresh(false)};
+
+const qt=(s,p)=>{const x=(s.length-1)*p,i=Math.floor(x);return s[i]+(s[Math.min(i+1,s.length-1)]-s[i])*(x-i)};
+function sts(a){const n=a.length;if(!n)return null;
+ const s=[...a].sort((x,y)=>x-y),t=a.reduce((x,y)=>x+y,0),m=t/n,f={};
+ a.forEach(v=>f[v]=(f[v]||0)+1);const mx=Object.values(f).reduce((x,y)=>Math.max(x,y),0);
+ return{Count:n,Total:t,Mean:m,Median:qt(s,.5),Mode:mx==1?'none (all unique)':Object.keys(f).filter(k=>f[k]==mx).join(', '),
+  Min:s[0],Max:s[n-1],Range:s[n-1]-s[0],'Population SD':Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0)/n)}}
+function nums(){const c=$('nc').value;return c?rows.map(r=>r.d[c]).filter(v=>!miss(v)&&isNum(v)).map(Number):[]}
+function fences(a){const s=[...a].sort((x,y)=>x-y),q1=qt(s,.25),q3=qt(s,.75),i=q3-q1;return{q1,q3,i,lo:q1-1.5*i,hi:q3+1.5*i,s}}
+$('nc').onchange=stats;
+function stats(){const a=nums(),el=$('st');
+ if(!a.length){el.innerHTML='<p class="mut">No numeric data to analyse.</p>';$('ol').innerHTML='';['h','b'].forEach(i=>{const c=$(i);c.getContext('2d').clearRect(0,0,c.width,c.height)});return}
+ const F=fences(a),out=a.filter(v=>v<F.lo||v>F.hi),inn=a.filter(v=>v>=F.lo&&v<=F.hi),A=sts(a),B=sts(inn);
+ el.innerHTML='<table><tr><th>Statistic</th><th>With all values</th><th>Without outliers</th></tr>'+
+  Object.keys(A).map(k=>`<tr><td>${k}</td><td>${fmt(A[k])}</td><td>${B?fmt(B[k]):'n/a'}</td></tr>`).join('')+'</table>';
+ $('ol').innerHTML=`<p>Q1 ${fmt(F.q1)}, Q3 ${fmt(F.q3)}, IQR ${fmt(F.i)}. Fences: ${fmt(F.lo)} to ${fmt(F.hi)}. Outliers found: ${out.length}${out.length?' ('+esc([...new Set(out)].sort((x,y)=>x-y).slice(0,40).join(', '))+')':''}.</p>`;
+ draw(a,F,out)}
+function draw(a,F,out){const cs=getComputedStyle(document.body),fg=cs.color,ac=cs.getPropertyValue('--ac'),bad=cs.getPropertyValue('--bad'),mut=cs.getPropertyValue('--mut');
+ const s=F.s,mn=s[0],mx=s[s.length-1],sp=(mx-mn)||1,P=36;
+ let c=$('h'),g=c.getContext('2d'),W=c.width,H=c.height;g.clearRect(0,0,W,H);g.font='12px sans-serif';
+ const k=Math.max(5,Math.ceil(Math.log2(a.length)+1)),bins=Array(k).fill(0);
+ a.forEach(v=>bins[Math.min(k-1,Math.floor((v-mn)/sp*k))]++);const top=Math.max(...bins),bw=(W-2*P)/k;
+ g.fillStyle=ac;bins.forEach((n,i)=>{const h=n/top*(H-2*P);g.fillRect(P+i*bw+1,H-P-h,bw-2,h)});
+ g.fillStyle=mut;g.fillText(fmt(mn),P,H-14);g.textAlign='right';g.fillText(fmt(mx),W-P,H-14);g.textAlign='left';g.fillText('max bin count: '+top,P,16);
+ const X=v=>P+(v-mn)/sp*(W-2*P);g.strokeStyle=bad;g.setLineDash([4,4]);
+ [F.lo,F.hi].forEach(v=>{if(v>mn&&v<mx){g.beginPath();g.moveTo(X(v),P-10);g.lineTo(X(v),H-P);g.stroke()}});g.setLineDash([]);
+ c=$('b');g=c.getContext('2d');W=c.width;H=c.height;g.clearRect(0,0,W,H);
+ const inn=a.filter(v=>v>=F.lo&&v<=F.hi),wl=Math.min(...inn),wh=Math.max(...inn),m=H/2;
+ g.strokeStyle=fg;g.lineWidth=1.5;g.beginPath();g.moveTo(X(wl),m);g.lineTo(X(wh),m);g.moveTo(X(wl),m-10);g.lineTo(X(wl),m+10);g.moveTo(X(wh),m-10);g.lineTo(X(wh),m+10);g.stroke();
+ g.fillStyle=ac;g.globalAlpha=.35;g.fillRect(X(F.q1),m-18,Math.max(1,X(F.q3)-X(F.q1)),36);g.globalAlpha=1;g.strokeRect(X(F.q1),m-18,Math.max(1,X(F.q3)-X(F.q1)),36);
+ const md=qt(s,.5);g.beginPath();g.moveTo(X(md),m-18);g.lineTo(X(md),m+18);g.stroke();
+ g.fillStyle=bad;[...new Set(out)].forEach(v=>{g.beginPath();g.arc(X(v),m,4,0,7);g.fill()})}
+
+const csv=a=>a.map(r=>r.map(v=>{v=String(v??'');return/[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
+function dl(n,t){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/csv'}));a.download=n;a.click()}
+$('e1').onclick=()=>{if(!cols.length)return;const seen=new Set();let d=0;rows.forEach(r=>{const k=key(r);seen.has(k)?d++:seen.add(k)});
+ $('ex').innerHTML=d?`<span class="bad">${d} exact duplicate row(s) are still in the data. Remove them in the cleaning step if the export should hold unique records.</span>`:'Exported with no exact duplicate rows.';
+ dl('cleaned_data.csv',csv([cols,...rows.map(r=>cols.map(c=>r.d[c]))]))};
+$('e2').onclick=()=>{if(!cols.length)return;
+ dl('change_log.csv',csv([['record_number','column','original_value','new_value','method','reason'],...log.map(l=>[l.row,l.col,l.old,l.nw,l.method,l.why])]))};
+</script></body></html>
